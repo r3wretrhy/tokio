@@ -207,10 +207,10 @@ impl Driver {
         match handle.next_timeout(rt_handle.clock()) {
             Some(Duration::ZERO) => self.park.park_timeout(rt_handle, Duration::ZERO),
             Some(duration) => {
-                self.park_thread_timeout(rt_handle, limit.map_or(duration, |d| d.min(duration)));
+                self.park_thread_timeout(rt_handle, duration, limit);
             }
             None => match limit {
-                Some(duration) => self.park_thread_timeout(rt_handle, duration),
+                Some(duration) => self.park_thread_timeout(rt_handle, duration, limit),
                 None => self.park.park(rt_handle),
             },
         }
@@ -220,12 +220,18 @@ impl Driver {
     }
 
     cfg_test_util! {
-        fn park_thread_timeout(&mut self, rt_handle: &driver::Handle, duration: Duration) {
+        fn park_thread_timeout(
+            &mut self,
+            rt_handle: &driver::Handle,
+            duration: Duration,
+            limit: Option<Duration>,
+        ) {
             let handle = rt_handle.time();
             let clock = rt_handle.clock();
 
             match clock.state() {
                 ClockState::Paused => {
+                    let duration = limit.map_or(duration, |d| d.min(duration));
                     self.park.park_timeout(rt_handle, Duration::from_secs(0));
 
                     // If the time driver was woken, then the park completed
@@ -239,17 +245,26 @@ impl Driver {
                         }
                     }
                 }
-                ClockState::PausedInhibited if !duration.is_zero() => {
-                    self.park
-                        .park_timeout(rt_handle, duration.max(Duration::from_millis(1)));
+                ClockState::PausedInhibited => match limit {
+                    Some(limit) => self.park.park_timeout(rt_handle, limit),
+                    None => self.park.park(rt_handle),
+                },
+                ClockState::Running => {
+                    let duration = limit.map_or(duration, |d| d.min(duration));
+                    self.park.park_timeout(rt_handle, duration);
                 }
-                _ => self.park.park_timeout(rt_handle, duration),
             }
         }
     }
 
     cfg_not_test_util! {
-        fn park_thread_timeout(&mut self, rt_handle: &driver::Handle, duration: Duration) {
+        fn park_thread_timeout(
+            &mut self,
+            rt_handle: &driver::Handle,
+            duration: Duration,
+            limit: Option<Duration>,
+        ) {
+            let duration = limit.map_or(duration, |d| d.min(duration));
             self.park.park_timeout(rt_handle, duration);
         }
     }

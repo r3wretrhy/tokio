@@ -94,6 +94,73 @@ fn pause_wakes_parked_driver() {
     });
 }
 
+/// `resume()` from another thread must wake a driver parked while auto-advance
+/// is inhibited. Without that wake, parking without a timeout hangs forever.
+#[test]
+#[cfg(feature = "test-util")]
+fn resume_wakes_parked_driver() {
+    use std::time::Duration;
+
+    model(|| {
+        let rt = rt(true);
+        let clock = rt.handle().inner.driver().clock();
+        clock.inhibit_auto_advance();
+        let sleep = {
+            let _enter = rt.enter();
+            crate::time::sleep(Duration::from_millis(10))
+        };
+        let handle = rt.handle().clone();
+        let resumer = thread::spawn(move || {
+            let _enter = handle.enter();
+            crate::time::resume();
+        });
+        rt.block_on(sleep);
+        resumer.join().unwrap();
+    });
+}
+
+/// While paused and inhibited, a pending timer must not cause the driver to
+/// wake up repeatedly on a real-time timeout.
+#[test]
+#[cfg(all(feature = "test-util", not(loom)))]
+fn paused_inhibited_parks_without_timeout() {
+    use std::time::Duration;
+
+    let rt = rt(true);
+    let metrics = rt.metrics();
+    rt.block_on(async {
+        let _timer = crate::spawn(crate::time::sleep(Duration::from_millis(1)));
+        crate::task::yield_now().await;
+        let before = metrics.worker_park_count(0);
+        crate::task::spawn_blocking(|| {
+            std::thread::sleep(Duration::from_millis(50));
+        })
+        .await
+        .unwrap();
+        let parks = metrics.worker_park_count(0) - before;
+        assert!(
+            parks < 10,
+            "expected paused+inhibited driver to park without a real-time timeout, got {parks} parks"
+        );
+    });
+}
+
+/// Parking while paused and inhibited must still honor a zero timeout limit
+/// (used by `yield_now`).
+#[test]
+#[cfg(all(feature = "test-util", not(loom)))]
+fn paused_inhibited_yield_now_does_not_hang() {
+    use std::time::Duration;
+
+    let rt = rt(true);
+    let clock = rt.handle().inner.driver().clock();
+    clock.inhibit_auto_advance();
+    rt.block_on(async {
+        let _timer = crate::spawn(crate::time::sleep(Duration::from_secs(60)));
+        crate::task::yield_now().await;
+    });
+}
+
 #[test]
 fn single_timer() {
     model(|| {

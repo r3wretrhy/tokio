@@ -192,21 +192,7 @@ cfg_test_util! {
     /// runtime.
     #[track_caller]
     pub fn resume() {
-        with_clock(|maybe_clock| {
-            let clock = match maybe_clock {
-                Some(clock) => clock,
-                None => return Err("time cannot be frozen from outside the Tokio runtime"),
-            };
-
-            let mut inner = clock.inner.lock();
-
-            if inner.unfrozen.is_some() {
-                return Err("time is not frozen");
-            }
-
-            inner.unfrozen = Some(std::time::Instant::now());
-            Ok(())
-        });
+        change_clock(Clock::resume);
     }
 
     /// Advances time.
@@ -344,6 +330,17 @@ cfg_test_util! {
             inner.base += elapsed;
             inner.unfrozen = None;
 
+            Ok(())
+        }
+
+        pub(crate) fn resume(&self) -> Result<(), &'static str> {
+            let mut inner = self.inner.lock();
+
+            if inner.unfrozen.is_some() {
+                return Err("time is not frozen");
+            }
+
+            inner.unfrozen = Some(std::time::Instant::now());
             Ok(())
         }
 
